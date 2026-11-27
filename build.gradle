@@ -1,0 +1,83 @@
+plugins {
+    id 'java'
+    id 'application'
+    id 'org.openjfx.javafxplugin' version '0.1.0'
+}
+
+group = 'expensetracker'
+version = '1.0'
+
+repositories {
+    mavenCentral()
+}
+
+ext {
+    poiVersion = '5.2.5'
+    log4jVersion = '2.23.1'
+}
+
+dependencies {
+    // Работа с Excel-файлами (экспорт трат и статистики)
+    implementation "org.apache.poi:poi-ooxml:${poiVersion}"
+
+    // Логирование в консоль и в файл
+    implementation "org.apache.logging.log4j:log4j-api:${log4jVersion}"
+    implementation "org.apache.logging.log4j:log4j-core:${log4jVersion}"
+
+    // Модульные тесты
+    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// Графический интерфейс (JavaFX). Версия 21 работает на JDK 17 и новее.
+javafx {
+    version = '21.0.5'
+    modules = ['javafx.controls']
+}
+
+application {
+    mainClass = 'expensetracker.Main'
+    applicationDefaultJvmArgs = ['-Dfile.encoding=UTF-8']
+}
+
+// Без этого задача run передаёт программе пустой ввод: «./gradlew run --args="--cli"» сразу завершается
+run {
+    standardInput = System.in
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+test {
+    useJUnitPlatform()
+    systemProperty 'file.encoding', 'UTF-8'
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        showStandardStreams = false
+    }
+}
+
+javadoc {
+    options.encoding = 'UTF-8'
+    options.docEncoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+    options.addBooleanOption('private', true)
+    options.addStringOption('Xdoclint:all,-missing', '-quiet')
+}
+
+// Единый исполняемый jar-файл: запуск командой  java -jar build/libs/expense-tracker.jar
+jar {
+    archiveFileName = 'expense-tracker.jar'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes 'Main-Class': 'expensetracker.Main',
+                   'Multi-Release': 'true'
+    }
+    from {
+        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+    }
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', '**/module-info.class'
+}
