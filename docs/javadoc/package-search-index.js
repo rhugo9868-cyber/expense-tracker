@@ -1,0 +1,1 @@
+packageSearchIndex = [{"l":"All Packages","u":"allpackages-index.html"},{"l":"expensetracker"},{"l":"expensetracker.cli"},{"l":"expensetracker.exception"},{"l":"expensetracker.export"},{"l":"expensetracker.gui"},{"l":"expensetracker.model"},{"l":"expensetracker.service"},{"l":"expensetracker.storage"}];updateSearchResults();

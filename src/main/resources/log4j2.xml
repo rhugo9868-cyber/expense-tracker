@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Configuration status="WARN">
+    <Appenders>
+        <!-- Вывод в консоль (поток ошибок): по умолчанию только предупреждения и ошибки, чтобы журнал
+             не перемешивался с меню консольного режима. Полный журнал в консоли: java -Dlog.console.level=INFO -jar ... -->
+        <Console name="Console" target="SYSTEM_ERR">
+            <ThresholdFilter level="${sys:log.console.level:-WARN}" onMatch="ACCEPT" onMismatch="DENY"/>
+            <PatternLayout pattern="%d{HH:mm:ss} %-5level %c{1} - %enc{%msg}{CRLF}%n" charset="${sys:stderr.encoding:-${sys:sun.stderr.encoding:-UTF-8}}"/>
+        </Console>
+        <!-- Вывод в файл logs/expense-tracker.log: все сообщения уровня INFO и выше. В журнале есть суммы и даты трат,
+             поэтому файл доступен только владельцу (filePermissions действует в Linux/macOS) -->
+        <File name="File" fileName="logs/expense-tracker.log" append="true" filePermissions="rw-------">
+            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %c{1.} - %enc{%msg}{CRLF}%n" charset="UTF-8"/>
+        </File>
+    </Appenders>
+    <Loggers>
+        <Logger name="org.apache.poi" level="warn"/>
+        <Root level="info">
+            <AppenderRef ref="Console"/>
+            <AppenderRef ref="File"/>
+        </Root>
+    </Loggers>
+</Configuration>
