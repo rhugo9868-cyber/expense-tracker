@@ -32,6 +32,9 @@ dependencies {
 
 // Графический интерфейс (JavaFX). Версия 21 работает на JDK 17 и новее.
 javafx {
+    if (project.hasProperty('javafxPlatform')) {
+        platform = project.property('javafxPlatform')
+    }
     version = '21.0.5'
     modules = ['javafx.controls']
 }
