@@ -97,13 +97,14 @@ class ExpenseServiceCsvTest {
         ExpenseService first = open(file);
         ExpenseService second = open(file);
         List<Expense> before = first.getAll();
-        assertEquals(before, second.getAll());
+        List<Expense> selectedBeforeDeletion = second.getAll();
+        assertEquals(before, selectedBeforeDeletion);
         assertNotEquals(before.get(0).id(), before.get(1).id());
         assertEquals(original, Files.readString(file));
 
         assertTrue(first.removeExpense(before.get(0)));
         String migrated = Files.readString(file);
-        assertFalse(second.removeExpense(second.getAll().get(0)));
+        assertFalse(second.removeExpense(selectedBeforeDeletion.get(0)));
         assertEquals(migrated, Files.readString(file));
         assertEquals(List.of(before.get(1)), open(file).getAll());
         assertEquals(new BigDecimal("10.00"), second.total());
@@ -165,5 +166,37 @@ class ExpenseServiceCsvTest {
 
         assertNull(failure.get());
         assertEquals(threads * perThread, open(file).getAll().size());
+    }
+    /** Открытый экземпляр сразу видит чужую запись, а взятый ранее снимок не меняется. */
+    @Test
+    void readsOtherInstanceWithoutLocalWrite() {
+        Path file = tempDir.resolve("shared.csv");
+        ExpenseService first = open(file);
+        first.addExpense(DAY, Category.FOOD, new BigDecimal("500"));
+        ExpenseService.Snapshot before = first.snapshot();
+        open(file).addExpense(DAY, Category.TRANSPORT, new BigDecimal("1200"));
+        ExpenseService.Snapshot current = first.snapshot();
+        assertEquals(new BigDecimal("500.00"), before.total());
+        assertEquals(new BigDecimal("1700.00"), current.total());
+        assertEquals(new BigDecimal("70.59"), current.statistics(DAY, Category.TRANSPORT).get(0).percent());
+        assertEquals(2, current.filter(null, DAY).size());
+    }
+
+    /** Большая трёхколоночная база остаётся редактируемой при сохранении лимита 5 МБ. */
+    @Test
+    void editsLargeLegacyFileWithoutChangingOtherIds() throws IOException {
+        Path file = tempDir.resolve("history.csv");
+        String row = "2020-01-01;FOOD;1.00\n";
+        Files.writeString(file, "date;category;amount\n" + row.repeat(90_000));
+        ExpenseService first = open(file);
+        List<Expense> before = first.getAll();
+        assertTrue(first.removeExpense(before.get(0)));
+        assertFalse(first.removeExpense(before.get(0)));
+        first.addExpense(DAY, Category.TRANSPORT, BigDecimal.TEN);
+        List<Expense> after = open(file).getAll();
+        assertEquals(90_000, after.size());
+        assertEquals(before.get(1), after.get(0));
+        assertEquals(new BigDecimal("90009.00"), first.total());
+        assertTrue(Files.size(file) <= CsvExpenseRepository.MAX_FILE_SIZE);
     }
 }

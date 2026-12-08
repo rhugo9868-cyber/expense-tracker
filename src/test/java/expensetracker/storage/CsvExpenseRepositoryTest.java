@@ -184,7 +184,7 @@ class CsvExpenseRepositoryTest {
         }
     }
 
-    /** Нераспознанные строки не теряются при сохранении: они записываются в конец файла без изменений. */
+    /** Нераспознанные строки не теряются при сохранении: они записываются в файл без изменений. */
     @Test
     void rejectedLinesAreKeptOnSaveAndUpdate() throws IOException {
         Path file = tempDir.resolve("expenses.csv");
@@ -289,5 +289,15 @@ class CsvExpenseRepositoryTest {
         } finally {
             file.toFile().setWritable(true);
         }
+    }
+    /** U+FEFF в начале внутренней нераспознанной строки является частью её текста. */
+    @Test
+    void preservesEmbeddedBomOnRejectedLine() throws IOException {
+        Path file = tempDir.resolve("bom.csv");
+        String rejected = "\uFEFFнеизвестная строка";
+        Files.writeString(file, "\uFEFFdate;category;amount\n" + rejected + "\n");
+        CsvExpenseRepository repository = new CsvExpenseRepository(file);
+        repository.save(repository.load());
+        assertTrue(Files.readAllLines(file).contains(rejected));
     }
 }

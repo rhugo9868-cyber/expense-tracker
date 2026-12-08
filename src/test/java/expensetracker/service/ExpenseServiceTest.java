@@ -58,7 +58,7 @@ class ExpenseServiceTest {
     void amountWithFractionOfKopeckIsRejected() {
         ValidationException e = assertThrows(ValidationException.class,
                 () -> service.addExpense(TODAY, Category.FOOD, new BigDecimal("100.005")));
-        assertTrue(e.getMessage().contains("двух знаков"));
+        assertTrue(e.getMessage().contains("копеек"));
         assertEquals(0, repository.storedSize());
     }
 

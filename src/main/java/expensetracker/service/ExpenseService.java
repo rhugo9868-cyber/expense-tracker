@@ -20,8 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Основная логика приложения: добавление и удаление трат, фильтрация и статистика.
  * <p>
- * Все изменения сначала записываются в хранилище и только потом попадают в память,
- * поэтому при ошибке записи данные в памяти и в файле не расходятся. Каждое изменение
+ * При просмотре и экспорте используется один актуальный снимок хранилища. Каждое изменение
  * выполняется как одна операция «прочитать — изменить — записать» ({@link ExpenseRepository#update}):
  * если файл данных одновременно использует другой экземпляр программы, его записи не теряются.
  * <p>
@@ -40,8 +39,7 @@ public class ExpenseService {
     private final ExpenseRepository repository;
     /** Источник текущей даты. */
     private final Clock clock;
-    /** Все траты в памяти. */
-    private final List<Expense> expenses;
+
 
     /**
      * Создаёт сервис и загружает ранее сохранённые траты.
@@ -52,8 +50,7 @@ public class ExpenseService {
     public ExpenseService(ExpenseRepository repository, Clock clock) {
         this.repository = Objects.requireNonNull(repository, "repository");
         this.clock = Objects.requireNonNull(clock, "clock");
-        this.expenses = new ArrayList<>(repository.load());
-        LOG.info("Loaded {} expense(s) from storage", expenses.size());
+        LOG.info("Loaded {} expense(s) from storage", repository.load().size());
     }
 
     /**
@@ -91,12 +88,11 @@ public class ExpenseService {
         validateCategory(category);
         Expense expense = Expense.of(day, category, normalizeAmount(amount));
 
-        List<Expense> updated = repository.update(current -> {
+        repository.update(current -> {
             List<Expense> changed = new ArrayList<>(current);
             changed.add(expense);
             return changed;
         });
-        replaceMemory(updated);
         LOG.info("Expense added: {} {} {}", expense.date(), expense.category(), expense.amount());
         return expense;
     }
@@ -112,7 +108,7 @@ public class ExpenseService {
     public boolean removeExpense(Expense target) {
         Objects.requireNonNull(target, "target");
         AtomicBoolean removed = new AtomicBoolean(false);
-        List<Expense> updated = repository.update(current -> {
+        repository.update(current -> {
             int index = indexOfSame(current, target);
             if (index < 0) {
                 return current;
@@ -122,7 +118,6 @@ public class ExpenseService {
             removed.set(true);
             return changed;
         });
-        replaceMemory(updated);
         if (removed.get()) {
             LOG.info("Expense removed: {} {} {}", target.date(), target.category(), target.amount());
         } else {
@@ -148,14 +143,52 @@ public class ExpenseService {
         return -1;
     }
 
-    /**
-     * Заменяет список трат в памяти актуальным списком из хранилища.
-     *
-     * @param actual актуальный список трат
+    /** Читает согласованный снимок файла для одной операции просмотра или экспорта.
+     * @return неизменяемые данные одной версии файла
      */
-    private void replaceMemory(List<Expense> actual) {
-        expenses.clear();
-        expenses.addAll(actual);
+    public Snapshot snapshot() {
+        return new Snapshot(repository.load());
+    }
+
+    /** Неизменяемый снимок трат, из которого строятся строки и итоги одного отчёта.
+     * @param expenses все записи на момент чтения
+     */
+    public record Snapshot(List<Expense> expenses) {
+        /** Создаёт независимую копию списка. */
+        public Snapshot {
+            expenses = List.copyOf(expenses);
+        }
+
+        /** Выбирает траты в порядке дат.
+         * @param category категория или null для всех
+         * @param day дата или null для всех
+         * @return подходящие записи
+         */
+        public List<Expense> filter(Category category, LocalDate day) {
+            return expenses.stream()
+                    .filter(e -> category == null || e.category() == category)
+                    .filter(e -> day == null || e.date().equals(day))
+                    .sorted(Comparator.comparing(Expense::date))
+                    .toList();
+        }
+
+        /** Считает доли относительно всех категорий выбранного периода.
+         * @param day дата или null для всех
+         * @param category категория или null для всех
+         * @return статистика категорий
+         */
+        public List<CategoryStat> statistics(LocalDate day, Category category) {
+            return StatisticsCalculator.byCategory(filter(null, day)).stream()
+                    .filter(stat -> category == null || stat.category() == category)
+                    .toList();
+        }
+
+        /** Возвращает общую сумму снимка.
+         * @return сумма всех трат
+         */
+        public BigDecimal total() {
+            return StatisticsCalculator.total(expenses);
+        }
     }
 
     /**
@@ -175,11 +208,7 @@ public class ExpenseService {
      * @return неизменяемый список трат в хронологическом порядке
      */
     public List<Expense> filter(Category category, LocalDate day) {
-        return expenses.stream()
-                .filter(e -> category == null || e.category() == category)
-                .filter(e -> day == null || e.date().equals(day))
-                .sorted(Comparator.comparing(Expense::date))
-                .toList();
+        return snapshot().filter(category, day);
     }
 
     /**
@@ -188,7 +217,7 @@ public class ExpenseService {
      * @return сумма всех трат
      */
     public BigDecimal total() {
-        return StatisticsCalculator.total(expenses);
+        return snapshot().total();
     }
 
     /**
@@ -201,9 +230,7 @@ public class ExpenseService {
      * @return статистика по категориям
      */
     public List<CategoryStat> statistics(LocalDate day, Category category) {
-        return StatisticsCalculator.byCategory(filter(null, day)).stream()
-                .filter(stat -> category == null || stat.category() == category)
-                .toList();
+        return snapshot().statistics(day, category);
     }
 
     /**

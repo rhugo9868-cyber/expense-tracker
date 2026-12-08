@@ -14,6 +14,8 @@ import expensetracker.service.StatisticsCalculator;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.beans.property.SimpleStringProperty;
+import javafx.beans.property.ReadOnlyObjectWrapper;
+import java.util.Comparator;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.concurrent.Task;
@@ -185,7 +187,7 @@ public class ExpenseApp extends Application {
         int skipped = service.skippedLineCount();
         if (skipped > 0) {
             String text = "Внимание: нераспознанных строк в файле данных: " + skipped + ". Они не учитываются "
-                    + "в таблицах и не удаляются: при следующей записи файла они сохранятся в его конце без изменений.";
+                    + "в таблицах и не удаляются: при следующей записи файла они сохранятся без изменений.";
             setStatus(text);
             showMessage(Alert.AlertType.WARNING, text);
         }
@@ -311,14 +313,15 @@ public class ExpenseApp extends Application {
         TableColumn<Expense, String> dateColumn = new TableColumn<>("Дата");
         dateColumn.setCellValueFactory(cell -> new SimpleStringProperty(
                 DateParser.FORMAT.format(cell.getValue().date())));
+        dateColumn.setComparator(Comparator.comparing(DateParser::parse));
         dateColumn.setPrefWidth(110);
 
         TableColumn<Expense, String> categoryColumn = new TableColumn<>("Категория");
         categoryColumn.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().category().getTitle()));
         categoryColumn.setPrefWidth(230);
 
-        TableColumn<Expense, String> amountColumn = new TableColumn<>("Сумма, руб.");
-        amountColumn.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().amount().toPlainString()));
+        TableColumn<Expense, BigDecimal> amountColumn = new TableColumn<>("Сумма, руб.");
+        amountColumn.setCellValueFactory(cell -> new ReadOnlyObjectWrapper<>(cell.getValue().amount()));
         amountColumn.setStyle("-fx-alignment: CENTER-RIGHT;");
         amountColumn.setPrefWidth(120);
 
@@ -336,18 +339,18 @@ public class ExpenseApp extends Application {
         categoryColumn.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().category().getTitle()));
         categoryColumn.setPrefWidth(210);
 
-        TableColumn<CategoryStat, String> totalColumn = new TableColumn<>("Сумма, руб.");
-        totalColumn.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().total().toPlainString()));
+        TableColumn<CategoryStat, BigDecimal> totalColumn = new TableColumn<>("Сумма, руб.");
+        totalColumn.setCellValueFactory(cell -> new ReadOnlyObjectWrapper<>(cell.getValue().total()));
         totalColumn.setStyle("-fx-alignment: CENTER-RIGHT;");
         totalColumn.setPrefWidth(110);
 
-        TableColumn<CategoryStat, String> percentColumn = new TableColumn<>("Доля, %");
-        percentColumn.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().percent().toPlainString()));
+        TableColumn<CategoryStat, BigDecimal> percentColumn = new TableColumn<>("Доля, %");
+        percentColumn.setCellValueFactory(cell -> new ReadOnlyObjectWrapper<>(cell.getValue().percent()));
         percentColumn.setStyle("-fx-alignment: CENTER-RIGHT;");
         percentColumn.setPrefWidth(80);
 
-        TableColumn<CategoryStat, String> countColumn = new TableColumn<>("Трат");
-        countColumn.setCellValueFactory(cell -> new SimpleStringProperty(String.valueOf(cell.getValue().count())));
+        TableColumn<CategoryStat, Long> countColumn = new TableColumn<>("Трат");
+        countColumn.setCellValueFactory(cell -> new ReadOnlyObjectWrapper<>(cell.getValue().count()));
         countColumn.setStyle("-fx-alignment: CENTER;");
         countColumn.setPrefWidth(60);
 
@@ -385,8 +388,10 @@ public class ExpenseApp extends Application {
         resetButton.setOnAction(event -> onResetFilters());
         Button exportButton = new Button("Экспорт в Excel");
         exportButton.setOnAction(event -> onExport());
+        Button reload = new Button("Обновить");
+        reload.setOnAction(event -> refresh());
         HBox filters = new HBox(10, new Label("Показать:"), filterCategoryBox, filterDatePicker,
-                resetButton, exportButton);
+                resetButton, reload, exportButton);
         filters.setAlignment(Pos.CENTER_LEFT);
 
         VBox statsBox = new VBox(8, new Label("Статистика по категориям"), statTable, totalLabel);
@@ -511,6 +516,9 @@ public class ExpenseApp extends Application {
      * О перезаписи существующего файла спрашивает системное окно сохранения.
      */
     private void onExport() {
+        if (!refresh()) {
+            return;
+        }
         if (shownExpenses.isEmpty()) {
             showMessage(Alert.AlertType.ERROR, "Нет трат для экспорта");
             return;
@@ -536,9 +544,12 @@ public class ExpenseApp extends Application {
         if (!target.equals(chosen) && Files.exists(target) && !confirmOverwrite(target)) {
             return;
         }
-        List<Expense> expenses = shownExpenses;
-        List<CategoryStat> stats = shownStats;
-        runInBackground("Сохранение файла Excel…", () -> exporter.export(expenses, stats, target), saved -> {
+        Category category = filterCategoryBox.getValue();
+        LocalDate day = filterDatePicker.getValue();
+        runInBackground("Сохранение файла Excel…", () -> {
+            ExpenseService.Snapshot snapshot = service.snapshot();
+            return exporter.export(snapshot.filter(category, day), snapshot.statistics(day, category), target);
+        }, saved -> {
             setStatus("Файл сохранён: " + saved);
             showMessage(Alert.AlertType.INFORMATION, "Файл сохранён:\n" + saved);
         });
@@ -628,21 +639,30 @@ public class ExpenseApp extends Application {
             setStatus("Непредвиденная ошибка");
             showMessage(Alert.AlertType.ERROR, "Непредвиденная ошибка: " + error);
         }
-        refresh();
     }
 
     /**
      * Перечитывает данные с учётом фильтров и обновляет таблицы и итоговую строку.
+     * @return true, если получен свежий снимок
      */
-    private void refresh() {
+    private boolean refresh() {
+        ExpenseService.Snapshot snapshot;
+        try {
+            snapshot = service.snapshot();
+        } catch (StorageException e) {
+            setStatus("Не удалось обновить таблицы");
+            showMessage(Alert.AlertType.ERROR, e.getMessage());
+            return false;
+        }
         Category category = filterCategoryBox.getValue();
         LocalDate day = filterDatePicker.getValue();
-        shownExpenses = service.filter(category, day);
-        shownStats = service.statistics(day, category);
+        shownExpenses = snapshot.filter(category, day);
+        shownStats = snapshot.statistics(day, category);
         expenseItems.setAll(shownExpenses);
         statItems.setAll(shownStats);
         totalLabel.setText("Итого по выбранным: " + StatisticsCalculator.total(shownExpenses).toPlainString()
-                + " руб.   Всего потрачено: " + service.total().toPlainString() + " руб.");
+                + " руб.   Всего потрачено: " + snapshot.total().toPlainString() + " руб.");
+        return true;
     }
 
     /**

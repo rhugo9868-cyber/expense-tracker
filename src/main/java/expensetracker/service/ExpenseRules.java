@@ -55,7 +55,7 @@ public final class ExpenseRules {
             throw new ValidationException("Сумма должна быть больше нуля");
         }
         if (amount.stripTrailingZeros().scale() > 2) {
-            throw new ValidationException("Сумма может содержать не больше двух знаков после запятой (копейки)");
+            throw new ValidationException("Сумма должна выражаться целым количеством копеек");
         }
         if (amount.compareTo(MAX_AMOUNT) > 0) {
             throw new ValidationException("Сумма слишком велика (максимум " + MAX_AMOUNT.toPlainString() + ")");

@@ -96,7 +96,7 @@ public class ConsoleApp {
         if (skipped > 0) {
             out.println("Внимание: нераспознанных строк в файле данных: " + skipped + ". Они не учитываются "
                     + "в списке и статистике и не удаляются: при следующей записи файла они сохранятся "
-                    + "в его конце без изменений.");
+                    + "без изменений.");
         }
     }
 
@@ -178,8 +178,9 @@ public class ConsoleApp {
      * Показывает общую сумму и статистику по всем категориям.
      */
     private void showTotalStatistics() {
-        out.println("Всего потрачено: " + service.total().toPlainString() + " руб.");
-        printStatistics(service.statistics(null, null));
+        ExpenseService.Snapshot snapshot = service.snapshot();
+        out.println("Всего потрачено: " + snapshot.total().toPlainString() + " руб.");
+        printStatistics(snapshot.statistics(null, null));
     }
 
     /**
@@ -212,7 +213,8 @@ public class ConsoleApp {
      * @param category категория для экспорта; {@code null} — все траты
      */
     private void exportExpenses(Category category) {
-        List<Expense> expenses = service.filter(category, null);
+        ExpenseService.Snapshot snapshot = service.snapshot();
+        List<Expense> expenses = snapshot.filter(category, null);
         if (expenses.isEmpty()) {
             throw new ValidationException("Нет трат для экспорта");
         }
@@ -226,7 +228,7 @@ public class ConsoleApp {
             out.println("Экспорт отменён, файл не изменён.");
             return;
         }
-        Path saved = exporter.export(expenses, service.statistics(null, category), target);
+        Path saved = exporter.export(expenses, snapshot.statistics(null, category), target);
         out.println("Файл сохранён: " + saved);
     }
 

@@ -33,6 +33,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -49,7 +51,7 @@ import java.util.stream.Stream;
  *     по фактически прочитанным байтам, а не только по сведениям файловой системы);</li>
  *     <li>к строкам файла применяются те же правила, что и к вводу пользователя;</li>
  *     <li>строки, которые не удалось разобрать, не теряются: они не учитываются в списке и статистике,
- *     но при каждом сохранении записываются обратно без изменений, в конец файла;</li>
+ *     но при каждом сохранении записываются обратно без изменений;</li>
  *     <li>запись идёт во временный файл, который затем заменяет основной; размер нового файла
  *     проверяется до замены, права доступа прежнего файла сохраняются;</li>
  *     <li>если файл данных — символьная ссылка, изменяется файл, на который она указывает;</li>
@@ -229,7 +231,20 @@ public class CsvExpenseRepository implements ExpenseRepository {
         if (!Files.isRegularFile(target)) {
             throw new StorageException("Файл данных " + target + " — это не обычный файл (папка или устройство)");
         }
-        String text = readText(target);
+        Content content = parseContent(readText(target));
+        skippedLines = content.rejected().size();
+        if (report && skippedLines > 0) {
+            content.rejected().forEach(this::logBadLine);
+            LOG.warn("Data file has {} unrecognized line(s); they are ignored and preserved", skippedLines);
+        }
+        return content;
+    }
+
+    /** Разбирает строки CSV и проверяет уникальность идентификаторов.
+     * @param text содержимое UTF-8 файла
+     * @return распознанные записи и неизменённые отбракованные строки
+     */
+    private Content parseContent(String text) {
         List<Expense> expenses = new ArrayList<>();
         List<String> rejected = new ArrayList<>();
         Set<UUID> ids = new HashSet<>();
@@ -238,7 +253,7 @@ public class CsvExpenseRepository implements ExpenseRepository {
         while (lines.hasNext()) {
             String line = lines.next();
             lineNumber++;
-            if (!line.isEmpty() && line.charAt(0) == BOM) {
+            if (lineNumber == 1 && !line.isEmpty() && line.charAt(0) == BOM) {
                 line = line.substring(1);
             }
             if (line.isBlank() || isHeader(line)) {
@@ -252,14 +267,6 @@ public class CsvExpenseRepository implements ExpenseRepository {
             } else {
                 rejected.add(line);
             }
-        }
-        skippedLines = rejected.size();
-        if (report) {
-            rejected.forEach(this::logBadLine);
-        }
-        if (report && !rejected.isEmpty()) {
-            LOG.warn("Data file has {} unrecognized line(s); they are ignored and kept at the end of the file",
-                    rejected.size());
         }
         return new Content(Collections.unmodifiableList(expenses), List.copyOf(rejected));
     }
@@ -324,6 +331,9 @@ public class CsvExpenseRepository implements ExpenseRepository {
             Path temp = Files.createTempFile(directory, "expenses", ".tmp");
             try {
                 Files.write(temp, lines, StandardCharsets.UTF_8);
+                if (Files.size(temp) > MAX_FILE_SIZE && Files.exists(target)) {
+                    preserveLegacyLayout(target, temp, expenses);
+                }
                 if (Files.size(temp) > MAX_FILE_SIZE) {
                     String hint = rejected.isEmpty() ? "" : "; нераспознанных строк в файле: " + rejected.size()
                             + ", удалите лишнее вручную: " + target;
@@ -339,6 +349,42 @@ public class CsvExpenseRepository implements ExpenseRepository {
             throw new StorageException("Не удалось сохранить файл данных: " + IoErrors.describe(e), e);
         }
         LOG.debug("Saved {} expense(s) and {} unrecognized line(s) to {}", expenses.size(), rejected.size(), target);
+    }
+
+    /**
+     * Сохраняет компактную раскладку старой базы, если массовая запись UUID не помещается.
+     * Идентификатор старой записи зависит от номера и текста строки: удалённая строка
+     * остаётся пустой, а новые траты записываются с UUID. Только изменённые или новые
+     * записи требуют полного представления. Нераспознанные строки остаются на своих местах.
+     * @param original существующий файл
+     * @param temp временный файл перед окончательной проверкой размера
+     * @param expenses требуемый набор записей
+     * @throws IOException если запись во временный файл не удалась
+     */
+    private void preserveLegacyLayout(Path original, Path temp, List<Expense> expenses) throws IOException {
+        String text = readText(original);
+        Map<UUID, Expense> remaining = new LinkedHashMap<>();
+        expenses.forEach(expense -> remaining.put(expense.id(), expense));
+        List<String> rows = new ArrayList<>();
+        boolean keptLegacy = false;
+        for (String raw : (Iterable<String>) text.lines()::iterator) {
+            int number = rows.size() + 1;
+            String line = number == 1 && raw.startsWith(String.valueOf(BOM)) ? raw.substring(1) : raw;
+            Optional<Expense> parsed = parseLine(line, number);
+            if (parsed.isEmpty()) {
+                rows.add(raw);
+                continue;
+            }
+            Expense old = parsed.get();
+            Expense desired = remaining.remove(old.id());
+            boolean unchanged = old.equals(desired);
+            keptLegacy |= unchanged && line.chars().filter(c -> c == ';').count() == 2;
+            rows.add(unchanged ? raw : desired == null ? "" : toLine(desired));
+        }
+        if (keptLegacy) {
+            remaining.values().stream().map(this::toLine).forEach(rows::add);
+            Files.writeString(temp, String.join("\n", rows) + "\n", StandardCharsets.UTF_8);
+        }
     }
 
     /**
